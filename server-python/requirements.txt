@@ -1,0 +1,27 @@
+# Python Hybrid Server Dependencies
+# Combines ARIA's audio processing with Ram Dalal Holidays business logic
+
+# Web Framework
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+websockets==14.1
+
+# Google Gemini AI (match ARIA version for compatibility)
+google-genai==1.16.1
+
+# Twilio Integration
+twilio==9.4.0
+
+# Database
+pymongo==4.10.1
+
+# Audio Processing (CRITICAL for quality)
+# audioop is built-in with Python 3.x
+
+# Environment & Config
+python-dotenv==1.0.1
+
+# Utilities
+httpx==0.28.1
+pydantic==2.10.5
+python-multipart==0.0.20
