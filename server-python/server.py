@@ -91,7 +91,75 @@ AUDIO_CHUNK_DURATION_MS = 20  # Process audio in 20ms chunks for lower latency
 
 # Active sessions
 active_sessions: Dict[str, 'VoiceAgentSession'] = {}
-scheduled_callbacks: Dict[str, Dict] = {}  # Store scheduled callbacks
+
+# Scheduled callbacks in-memory tracking
+scheduled_callbacks: Dict[str, Dict] = {}
+scheduled_callback_tasks: Dict[str, asyncio.Task] = {}
+
+# Helper: Schedule a callback with timer
+async def schedule_callback_timer(callback_data):
+    delay = (datetime.fromisoformat(callback_data['scheduledTime']) - datetime.now()).total_seconds()
+    if delay < 0:
+        delay = 0
+    callback_id = callback_data['id']
+    logger.info(f"[Scheduler] Callback {callback_id} will trigger in {delay:.1f} seconds")
+    await asyncio.sleep(delay)
+    # Trigger outbound call
+    try:
+        if not twilio_client:
+            logger.error("[Scheduler] Twilio client not configured, cannot make call.")
+            return
+        from urllib.parse import urlencode
+        ngrok_url = os.getenv("NGROK_URL", "").replace("https://", "").replace("http://", "")
+        params = {}
+        for key in ["customerName", "tripRoute", "journeyDate", "otaPlatform", "operatorWhatsApp"]:
+            if callback_data.get(key):
+                params[key] = callback_data[key]
+        webhook_url = f"https://{ngrok_url}/twilio/voice"
+        if params:
+            webhook_url += "?" + urlencode(params)
+            call = twilio_client.calls.create(
+                to=callback_data['phone'],
+                from_=TWILIO_PHONE_NUMBER,
+                url=webhook_url
+            )
+            logger.info(f"[Scheduler] Outbound call triggered for callback {callback_id}: {call.sid}")
+            # Update status in DB and memory to 'calling'
+            callback_data['status'] = 'calling'
+            callback_data['callSid'] = call.sid
+            if calls_collection:
+                calls_collection.update_one({'id': callback_id}, {'$set': {'status': 'calling', 'callSid': call.sid}})
+            # Auto-hangup logic: End call after 2 minutes if not completed
+            await asyncio.sleep(120)
+            # After 2 minutes, mark as completed if still 'calling'
+            if callback_data['status'] == 'calling':
+                callback_data['status'] = 'completed'
+                if calls_collection:
+                    calls_collection.update_one({'id': callback_id}, {'$set': {'status': 'completed'}})
+                logger.info(f"[Scheduler] Auto-hangup: Marked callback {callback_id} as completed after 2 minutes.")
+    except Exception as e:
+        logger.error(f"[Scheduler] Error triggering callback {callback_id}: {e}")
+        callback_data['status'] = 'failed'
+        if calls_collection:
+            calls_collection.update_one({'id': callback_id}, {'$set': {'status': 'failed', 'error': str(e)}})
+
+# Helper: Start all pending scheduled callbacks on startup
+async def start_pending_schedulers():
+    if calls_collection:
+        for cb in calls_collection.find({'status': 'pending'}):
+            callback_id = cb['id']
+            scheduled_callbacks[callback_id] = cb
+            scheduled_callback_tasks[callback_id] = asyncio.create_task(schedule_callback_timer(cb))
+    else:
+        for callback_id, cb in scheduled_callbacks.items():
+            if cb['status'] == 'pending':
+                scheduled_callback_tasks[callback_id] = asyncio.create_task(schedule_callback_timer(cb))
+
+# FastAPI startup event
+@app.on_event("startup")
+async def on_startup():
+    logger.info("[Scheduler] Starting pending callback schedulers...")
+    asyncio.create_task(start_pending_schedulers())
 
 
 def get_system_prompt(customer_data: Dict) -> str:
@@ -415,9 +483,11 @@ async def health_check():
 @app.get("/scheduled-calls")
 async def get_scheduled_calls():
     # Get all scheduled callbacks
+    scheduled = list(scheduled_callbacks.values())
     return {
-        "scheduled_calls": list(scheduled_callbacks.values()),
-        "count": len(scheduled_callbacks)
+        "success": True,
+        "scheduled": scheduled,
+        "count": len(scheduled)
     }
 
 
@@ -455,10 +525,17 @@ async def schedule_call(request: Request):
         "status": "pending"
     }
     
+
+    # Save to DB for persistence
+    if calls_collection:
+        calls_collection.insert_one(callback_data)
+
     scheduled_callbacks[callback_id] = callback_data
-    
+    # Start timer for this callback
+    scheduled_callback_tasks[callback_id] = asyncio.create_task(schedule_callback_timer(callback_data))
+
     logger.info(f"Scheduled callback for {phone} in {delay_minutes} minutes")
-    
+
     return {
         "success": True,
         "callback": callback_data,
@@ -532,7 +609,13 @@ async def make_outbound_call(request: Request):
 async def cancel_scheduled_call(callback_id: str):
     # Cancel a scheduled callback
     if callback_id in scheduled_callbacks:
+        # Cancel running timer if exists
+        task = scheduled_callback_tasks.pop(callback_id, None)
+        if task:
+            task.cancel()
         del scheduled_callbacks[callback_id]
+        if calls_collection:
+            calls_collection.delete_one({'id': callback_id})
         return {"success": True, "message": "Callback cancelled"}
     return {"error": "Callback not found"}
 
