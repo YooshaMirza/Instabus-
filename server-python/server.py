@@ -57,32 +57,10 @@ TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID")
 TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN")
 TWILIO_PHONE_NUMBER = os.getenv("TWILIO_PHONE_NUMBER")
 
-# MongoDB Configuration (with URL encoding for special characters)
-MONGO_USERNAME = quote_plus(os.getenv("MONGO_USERNAME", "password"))
-MONGO_PASSWORD = quote_plus(os.getenv("MONGO_PASSWORD", "password@123"))
-MONGO_CLUSTER = os.getenv("MONGO_CLUSTER", "cluster0.dzpoxpl.mongodb.net")
-MONGO_URI = f"mongodb+srv://{MONGO_USERNAME}:{MONGO_PASSWORD}@{MONGO_CLUSTER}/?retryWrites=true&w=majority&appName=Cluster0"
-
-if not GEMINI_API_KEY:
-    raise ValueError("GEMINI_API_KEY not found in environment variables")
 
 # Initialize clients
 gemini_client = genai.Client(api_key=GEMINI_API_KEY, http_options={'api_version': 'v1alpha'})
 twilio_client = TwilioClient(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN) if TWILIO_ACCOUNT_SID else None
-
-# MongoDB connection
-mongo_client = None
-calls_collection = None
-
-try:
-    mongo_client = MongoClient(MONGO_URI)
-    db = mongo_client['yatra']
-    calls_collection = db['voice']
-    logger.info("✓ MongoDB connected successfully")
-except Exception as e:
-    logger.error(f"❌ MongoDB connection failed: {e}")
-    traceback.print_exc()
-    logger.info("⚠️  Continuing without MongoDB")
 
 # Audio sample rates (ARIA configuration) - Optimized for low latency
 SEND_SAMPLE_RATE = 16000   # Send to Gemini at 16kHz
@@ -120,43 +98,29 @@ async def schedule_callback_timer(callback_data):
         webhook_url = f"https://{ngrok_url}/twilio/voice"
         if params:
             webhook_url += "?" + urlencode(params)
-            call = twilio_client.calls.create(
-                to=callback_data['phone'],
-                from_=TWILIO_PHONE_NUMBER,
-                url=webhook_url
-            )
-            logger.info(f"[Scheduler] Outbound call triggered for callback {callback_id}: {call.sid}")
-            # Update status in DB and memory to 'calling'
-            callback_data['status'] = 'calling'
-            callback_data['callSid'] = call.sid
-            if calls_collection is not None:
-                calls_collection.update_one({'id': callback_id}, {'$set': {'status': 'calling', 'callSid': call.sid}})
-            # Auto-hangup logic: End call after 2 minutes if not completed
-            await asyncio.sleep(120)
-            # After 2 minutes, mark as completed if still 'calling'
-            if callback_data['status'] == 'calling':
-                callback_data['status'] = 'completed'
-                if calls_collection is not None:
-                    calls_collection.update_one({'id': callback_id}, {'$set': {'status': 'completed'}})
-                logger.info(f"[Scheduler] Auto-hangup: Marked callback {callback_id} as completed after 2 minutes.")
+        call = twilio_client.calls.create(
+            to=callback_data['phone'],
+            from_=TWILIO_PHONE_NUMBER,
+            url=webhook_url
+        )
+        logger.info(f"[Scheduler] Outbound call triggered for callback {callback_id}: {call.sid}")
+        callback_data['status'] = 'calling'
+        callback_data['callSid'] = call.sid
+        # Auto-hangup logic: End call after 2 minutes if not completed
+        await asyncio.sleep(120)
+        if callback_data['status'] == 'calling':
+            callback_data['status'] = 'completed'
+            logger.info(f"[Scheduler] Auto-hangup: Marked callback {callback_id} as completed after 2 minutes.")
     except Exception as e:
         logger.error(f"[Scheduler] Error triggering callback {callback_id}: {e}")
         traceback.print_exc()
         callback_data['status'] = 'failed'
-        if calls_collection is not None:
-            calls_collection.update_one({'id': callback_id}, {'$set': {'status': 'failed', 'error': str(e)}})
 
 # Helper: Start all pending scheduled callbacks on startup
 async def start_pending_schedulers():
-    if calls_collection is not None:
-        for cb in calls_collection.find({'status': 'pending'}):
-            callback_id = cb['id']
-            scheduled_callbacks[callback_id] = cb
+    for callback_id, cb in scheduled_callbacks.items():
+        if cb['status'] == 'pending':
             scheduled_callback_tasks[callback_id] = asyncio.create_task(schedule_callback_timer(cb))
-    else:
-        for callback_id, cb in scheduled_callbacks.items():
-            if cb['status'] == 'pending':
-                scheduled_callback_tasks[callback_id] = asyncio.create_task(schedule_callback_timer(cb))
 
 # FastAPI startup event
 @app.on_event("startup")
@@ -537,9 +501,7 @@ async def schedule_call(request: Request):
     }
     
 
-    # Save to DB for persistence
-    if calls_collection is not None:
-        calls_collection.insert_one(callback_data)
+
 
     scheduled_callbacks[callback_id] = callback_data
     # Start timer for this callback
@@ -626,8 +588,6 @@ async def cancel_scheduled_call(callback_id: str):
         if task:
             task.cancel()
         del scheduled_callbacks[callback_id]
-        if calls_collection is not None:
-            calls_collection.delete_one({'id': callback_id})
         return {"success": True, "message": "Callback cancelled"}
     return {"error": "Callback not found"}
 
@@ -707,24 +667,7 @@ async def twilio_media_stream(websocket: WebSocket):
                     }
                     logger.info(f"✓ Using customer data from outbound call parameters")
                 
-                # If no data from parameters, fetch from MongoDB (inbound calls)
-                elif calls_collection is not None and customer_phone:
-                    try:
-                        existing_record = calls_collection.find_one(
-                            {"customerPhone": customer_phone},
-                            sort=[("startTime", -1)]
-                        )
-                        if existing_record:
-                            customer_data = {
-                                'customerName': existing_record.get('customerName'),
-                                'tripRoute': existing_record.get('tripRoute'),
-                                'journeyDate': existing_record.get('journeyDate'),
-                                'otaPlatform': existing_record.get('otaPlatform'),
-                                'operatorWhatsApp': existing_record.get('operatorWhatsApp')
-                            }
-                            logger.info("✓ Found customer data in database")
-                    except Exception as e:
-                        logger.error(f"Error fetching customer data: {e}")
+                # If no data from parameters, use empty customer_data (inbound calls)
                 
                 # Create session
                 session = VoiceAgentSession(call_sid, customer_data)
