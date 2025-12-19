@@ -20,7 +20,6 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
 from fastapi.responses import Response, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
-from pymongo import MongoClient
 from twilio.rest import Client as TwilioClient
 
 from google import genai
@@ -414,22 +413,7 @@ class VoiceAgentSession:
                 logger.error(f"[{self.session_id}] Error closing Gemini: {e}")
                 traceback.print_exc()
         
-        # Save call data to MongoDB
-        if calls_collection is not None:
-            try:
-                call_data = {
-                    "callSid": self.call_sid,
-                    "startTime": self.start_time,
-                    "endTime": datetime.now(),
-                    "duration": (datetime.now() - self.start_time).total_seconds(),
-                    "customerData": self.customer_data,
-                    "transcripts": self.transcripts
-                }
-                calls_collection.insert_one(call_data)
-                logger.info(f"[{self.session_id}] Call data saved to MongoDB")
-            except Exception as e:
-                logger.error(f"[{self.session_id}] Error saving to MongoDB: {e}")
-                traceback.print_exc()
+
 
 
 # ==================== API ENDPOINTS ====================
@@ -450,7 +434,6 @@ async def health_check():
     return {
         "status": "healthy",
         "active_sessions": len(active_sessions),
-        "mongodb_connected": mongo_client is not None,
         "twilio_configured": twilio_client is not None
     }
 
