@@ -12,8 +12,7 @@ google-genai==1.16.1
 # Twilio Integration
 twilio==9.4.0
 
-# Database
-pymongo==4.10.1
+
 
 # Audio Processing (CRITICAL for quality)
 # audioop is built-in with Python 3.x

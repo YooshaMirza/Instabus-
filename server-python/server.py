@@ -50,11 +50,13 @@ if os.path.exists(static_dir):
 else:
     logger.warning(f"⚠️  Static directory not found: {static_dir}")
 
+
 # Environment variables
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("API_KEY")
 TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID")
 TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN")
 TWILIO_PHONE_NUMBER = os.getenv("TWILIO_PHONE_NUMBER")
+SERVER_HOST = os.getenv("SERVER_HOST", "your-aws-public-ip-or-domain")
 
 
 # Initialize clients
@@ -89,12 +91,13 @@ async def schedule_callback_timer(callback_data):
             logger.error("[Scheduler] Twilio client not configured, cannot make call.")
             return
         from urllib.parse import urlencode
-        ngrok_url = os.getenv("NGROK_URL", "").replace("https://", "").replace("http://", "")
+        # Dynamic host not available here, fallback to SERVER_HOST or require passing host
         params = {}
         for key in ["customerName", "tripRoute", "journeyDate", "otaPlatform", "operatorWhatsApp"]:
             if callback_data.get(key):
                 params[key] = callback_data[key]
-        webhook_url = f"https://{ngrok_url}/twilio/voice"
+        # Fallback: use SERVER_HOST for scheduled callbacks
+        webhook_url = f"https://{os.getenv('SERVER_HOST', 'localhost')}/twilio/voice"
         if params:
             webhook_url += "?" + urlencode(params)
         call = twilio_client.calls.create(
@@ -516,10 +519,6 @@ async def make_outbound_call(request: Request):
     
     try:
         from urllib.parse import urlencode
-        
-        # Get server URL
-        ngrok_url = os.getenv("NGROK_URL", "").replace("https://", "").replace("http://", "")
-        
         # Build query parameters (only include non-empty values)
         params = {}
         if customer_name:
@@ -532,9 +531,10 @@ async def make_outbound_call(request: Request):
             params['otaPlatform'] = ota_platform
         if operator_whatsapp:
             params['operatorWhatsApp'] = operator_whatsapp
-        
-        # Build URL with properly encoded parameters
-        webhook_url = f"https://{ngrok_url}/twilio/voice"
+        # Dynamically determine host and scheme
+        host = request.headers.get("host")
+        scheme = "https" if request.url.scheme == "https" else "http"
+        webhook_url = f"{scheme}://{host}/twilio/voice"
         if params:
             webhook_url += "?" + urlencode(params)
         
@@ -591,8 +591,8 @@ async def handle_voice(request: Request):
         logger.info(f"📋 Customer data from query: {query_params}")
     
     # Build WebSocket URL with customer data as parameters
-    ngrok_url = os.getenv("NGROK_URL", "").replace("https://", "").replace("http://", "")
-    ws_url = f"wss://{ngrok_url}/ws"
+    host = request.headers.get("host")
+    ws_url = f"wss://{host}/ws"
     
     # Add customer data as stream parameters
     params_xml = f'<Parameter name="from" value="{from_number}" />'
