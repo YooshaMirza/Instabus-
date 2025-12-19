@@ -8,6 +8,7 @@ import asyncio
 import base64
 import json
 import logging
+import traceback
 import os
 from datetime import datetime, timedelta
 from typing import Optional, Dict
@@ -80,6 +81,7 @@ try:
     logger.info("✓ MongoDB connected successfully")
 except Exception as e:
     logger.error(f"❌ MongoDB connection failed: {e}")
+    traceback.print_exc()
     logger.info("⚠️  Continuing without MongoDB")
 
 # Audio sample rates (ARIA configuration) - Optimized for low latency
@@ -127,25 +129,26 @@ async def schedule_callback_timer(callback_data):
             # Update status in DB and memory to 'calling'
             callback_data['status'] = 'calling'
             callback_data['callSid'] = call.sid
-            if calls_collection:
+            if calls_collection is not None:
                 calls_collection.update_one({'id': callback_id}, {'$set': {'status': 'calling', 'callSid': call.sid}})
             # Auto-hangup logic: End call after 2 minutes if not completed
             await asyncio.sleep(120)
             # After 2 minutes, mark as completed if still 'calling'
             if callback_data['status'] == 'calling':
                 callback_data['status'] = 'completed'
-                if calls_collection:
+                if calls_collection is not None:
                     calls_collection.update_one({'id': callback_id}, {'$set': {'status': 'completed'}})
                 logger.info(f"[Scheduler] Auto-hangup: Marked callback {callback_id} as completed after 2 minutes.")
     except Exception as e:
         logger.error(f"[Scheduler] Error triggering callback {callback_id}: {e}")
+        traceback.print_exc()
         callback_data['status'] = 'failed'
-        if calls_collection:
+        if calls_collection is not None:
             calls_collection.update_one({'id': callback_id}, {'$set': {'status': 'failed', 'error': str(e)}})
 
 # Helper: Start all pending scheduled callbacks on startup
 async def start_pending_schedulers():
-    if calls_collection:
+    if calls_collection is not None:
         for cb in calls_collection.find({'status': 'pending'}):
             callback_id = cb['id']
             scheduled_callbacks[callback_id] = cb
@@ -278,6 +281,7 @@ class VoiceAgentSession:
             await self.send_audio_to_gemini_from_bytes(pcm_16khz_bytes)
         except Exception as e:
             logger.error(f"[{self.session_id}] Error processing telephony audio: {e}")
+            traceback.print_exc()
     
     async def connect_to_gemini(self) -> bool:
         try:
@@ -323,6 +327,7 @@ class VoiceAgentSession:
             return True
         except Exception as e:
             logger.error(f"[{self.session_id}] Failed to connect to Gemini: {e}", exc_info=True)
+            traceback.print_exc()
             # Clean up if connection failed
             if self._gemini_cm:
                 try:
@@ -347,6 +352,7 @@ class VoiceAgentSession:
             )
         except Exception as e:
             logger.error(f"[{self.session_id}] Error sending audio to Gemini: {e}")
+            traceback.print_exc()
     
     async def send_text_to_gemini(self, text: str):
         # Send text message to Gemini
@@ -360,6 +366,7 @@ class VoiceAgentSession:
             logger.info(f"[{self.session_id}] Sent text: {text[:50]}...")
         except Exception as e:
             logger.error(f"[{self.session_id}] Error sending text: {e}")
+            traceback.print_exc()
     
     async def _receive_from_gemini(self):
         """Receive loop with interruption handling"""
@@ -396,6 +403,7 @@ class VoiceAgentSession:
                             await self.twilio_websocket.send_text(json.dumps(media_message))
                         except Exception as audio_error:
                             logger.error(f"[{self.session_id}] Error processing audio for Twilio: {audio_error}")
+                            traceback.print_exc()
                     
                     # Handle turn completion
                     if hasattr(response, 'server_content') and response.server_content:
@@ -415,6 +423,7 @@ class VoiceAgentSession:
             logger.info(f"[{self.session_id}] Receive loop cancelled")
         except Exception as e:
             logger.error(f"[{self.session_id}] Error in receive loop: {e}", exc_info=True)
+            traceback.print_exc()
         finally:
             self._is_speaking = False
             logger.info(f"[{self.session_id}] Receive loop ended")
@@ -439,6 +448,7 @@ class VoiceAgentSession:
                 await self._gemini_cm.__aexit__(None, None, None)
             except Exception as e:
                 logger.error(f"[{self.session_id}] Error closing Gemini: {e}")
+                traceback.print_exc()
         
         # Save call data to MongoDB
         if calls_collection is not None:
@@ -455,6 +465,7 @@ class VoiceAgentSession:
                 logger.info(f"[{self.session_id}] Call data saved to MongoDB")
             except Exception as e:
                 logger.error(f"[{self.session_id}] Error saving to MongoDB: {e}")
+                traceback.print_exc()
 
 
 # ==================== API ENDPOINTS ====================
@@ -527,7 +538,7 @@ async def schedule_call(request: Request):
     
 
     # Save to DB for persistence
-    if calls_collection:
+    if calls_collection is not None:
         calls_collection.insert_one(callback_data)
 
     scheduled_callbacks[callback_id] = callback_data
@@ -602,6 +613,7 @@ async def make_outbound_call(request: Request):
         
     except Exception as e:
         logger.error(f"Error making outbound call: {e}")
+        traceback.print_exc()
         return {"error": str(e)}
 
 
@@ -614,7 +626,7 @@ async def cancel_scheduled_call(callback_id: str):
         if task:
             task.cancel()
         del scheduled_callbacks[callback_id]
-        if calls_collection:
+        if calls_collection is not None:
             calls_collection.delete_one({'id': callback_id})
         return {"success": True, "message": "Callback cancelled"}
     return {"error": "Callback not found"}
@@ -735,6 +747,7 @@ async def twilio_media_stream(websocket: WebSocket):
         logger.info(f"🔌 WebSocket disconnected for call {call_sid}")
     except Exception as e:
         logger.error(f"❌ WebSocket error: {e}", exc_info=True)
+        traceback.print_exc()
     finally:
         # Cleanup
         if session:
