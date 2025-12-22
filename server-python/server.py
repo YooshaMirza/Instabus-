@@ -74,13 +74,18 @@ mongo_client = None
 calls_collection = None
 
 try:
-    mongo_client = MongoClient(MONGO_URI)
+    mongo_client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=2000)
+    
+    mongo_client.admin.command('ping')
+    
     db = mongo_client['yatra']
     calls_collection = db['voice']
-    logger.info("✓ MongoDB connected successfully")
+    logger.info("✓ MongoDB connected and verified")
+
 except Exception as e:
-    logger.error(f"❌ MongoDB connection failed: {e}")
-    logger.info("⚠️  Continuing without MongoDB")
+    logger.warning(f"⚠️  MongoDB unavailable (Running in Static Mode): {e}")
+    mongo_client = None
+    calls_collection = None
 
 # Audio sample rates (ARIA configuration) - Optimized for low latency
 SEND_SAMPLE_RATE = 16000   # Send to Gemini at 16kHz
@@ -145,15 +150,22 @@ async def schedule_callback_timer(callback_data):
 
 # Helper: Start all pending scheduled callbacks on startup
 async def start_pending_schedulers():
-    if calls_collection:
-        for cb in calls_collection.find({'status': 'pending'}):
-            callback_id = cb['id']
-            scheduled_callbacks[callback_id] = cb
-            scheduled_callback_tasks[callback_id] = asyncio.create_task(schedule_callback_timer(cb))
-    else:
-        for callback_id, cb in scheduled_callbacks.items():
-            if cb['status'] == 'pending':
+    try:
+        if calls_collection is not None:
+            # This will now be skipped if the Ping failed above
+            logger.info("[Scheduler] Checking DB for pending calls...")
+            for cb in calls_collection.find({'status': 'pending'}):
+                callback_id = cb['id']
+                scheduled_callbacks[callback_id] = cb
                 scheduled_callback_tasks[callback_id] = asyncio.create_task(schedule_callback_timer(cb))
+        else:
+            logger.info("[Scheduler] Static Mode: Using in-memory storage only")
+            for callback_id, cb in scheduled_callbacks.items():
+                if cb['status'] == 'pending':
+                    scheduled_callback_tasks[callback_id] = asyncio.create_task(schedule_callback_timer(cb))
+                    
+    except Exception as e:
+        logger.error(f"[Scheduler] Startup error (Non-fatal): {e}")
 
 # FastAPI startup event
 @app.on_event("startup")
@@ -279,6 +291,13 @@ class VoiceAgentSession:
         except Exception as e:
             logger.error(f"[{self.session_id}] Error processing telephony audio: {e}")
     
+    async def send_initial_greeting(self):
+        if not self._is_connected or not self.gemini_session:
+            return
+            
+        greeting_trigger = "The user has joined. Say your exact opening greeting now."
+        await self.send_text_to_gemini(greeting_trigger)
+
     async def connect_to_gemini(self) -> bool:
         try:
             # Get system prompt with customer data
@@ -681,10 +700,8 @@ async def twilio_media_stream(websocket: WebSocket):
                 
                 logger.info(f"📞 Call started: {call_sid} from {customer_phone}")
                 
-                # Check if this is an outbound call with customer data in parameters
                 customer_data = {}
                 
-                # First, try to get data from custom parameters (outbound calls)
                 if custom_params.get('customerName'):
                     customer_data = {
                         'customerName': custom_params.get('customerName', ''),
@@ -695,13 +712,20 @@ async def twilio_media_stream(websocket: WebSocket):
                     }
                     logger.info(f"✓ Using customer data from outbound call parameters")
                 
-                # If no data from parameters, fetch from MongoDB (inbound calls)
                 elif calls_collection is not None and customer_phone:
                     try:
-                        existing_record = calls_collection.find_one(
-                            {"customerPhone": customer_phone},
-                            sort=[("startTime", -1)]
+                        logger.info("🔍 Fetching customer data from DB (Background)...")
+                        def fetch_customer():
+                            return calls_collection.find_one(
+                                {"customerPhone": customer_phone},
+                                sort=[("startTime", -1)]
+                            )
+
+                        existing_record = await asyncio.wait_for(
+                            asyncio.to_thread(fetch_customer), 
+                            timeout=2.0
                         )
+                        
                         if existing_record:
                             customer_data = {
                                 'customerName': existing_record.get('customerName'),
@@ -711,19 +735,21 @@ async def twilio_media_stream(websocket: WebSocket):
                                 'operatorWhatsApp': existing_record.get('operatorWhatsApp')
                             }
                             logger.info("✓ Found customer data in database")
+                    except asyncio.TimeoutError:
+                        logger.warning("⚠️ DB fetch timed out (skipped to preserve latency)")
                     except Exception as e:
                         logger.error(f"Error fetching customer data: {e}")
                 
-                # Create session
                 session = VoiceAgentSession(call_sid, customer_data)
                 session.set_twilio_websocket(websocket, stream_sid)
                 active_sessions[call_sid] = session
                 
-                # Connect to Gemini
-                await session.connect_to_gemini()
+                connected = await session.connect_to_gemini()
+                
+                if connected:
+                    await session.send_initial_greeting()
             
             elif data['event'] == 'media' and session:
-                # Process incoming audio (ARIA approach - immediate processing)
                 chunk = base64.b64decode(data['media']['payload'])
                 await session.process_telephony_audio(chunk)
             
