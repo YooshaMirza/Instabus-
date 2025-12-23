@@ -1,5 +1,6 @@
 # Ignore environment files and secrets
 server-python/.env
+<<<<<<< HEAD
 server-python/server.log
 server-python/__pycache__/
 server-python/*.pyc
@@ -16,3 +17,14 @@ server-python/.venv/
 
 # Ignore MongoDB credentials if present
 server-python/mongo.key
+=======
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.sqlite3
+*.db
+.DS_Store
+*.log
+>>>>>>> 29aa116f1c5e0f7d94fdd32d53eb1142da18a761

@@ -6,7 +6,11 @@ import asyncio
 import base64
 import json
 import logging
+<<<<<<< HEAD
 from logging.handlers import RotatingFileHandler
+=======
+import traceback
+>>>>>>> 29aa116f1c5e0f7d94fdd32d53eb1142da18a761
 import os
 from datetime import datetime, timedelta
 from typing import Optional, Dict
@@ -56,22 +60,36 @@ if os.path.exists(static_dir):
 else:
     logger.warning(f"⚠️  Static directory not found: {static_dir}")
 
+
 # Environment variables
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("API_KEY")
 TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID")
 TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN")
 TWILIO_PHONE_NUMBER = os.getenv("TWILIO_PHONE_NUMBER")
+SERVER_HOST = os.getenv("SERVER_HOST", "your-aws-public-ip-or-domain")
 
+<<<<<<< HEAD
 if not GEMINI_API_KEY:
     raise ValueError("GEMINI_API_KEY not found in environment variables")
+=======
+>>>>>>> 29aa116f1c5e0f7d94fdd32d53eb1142da18a761
 
 # Initialize clients
 gemini_client = genai.Client(api_key=GEMINI_API_KEY, http_options={'api_version': 'v1alpha'})
 twilio_client = TwilioClient(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN) if TWILIO_ACCOUNT_SID else None
 
+<<<<<<< HEAD
 # Audio configuration
 SEND_SAMPLE_RATE = 16000
 RECEIVE_SAMPLE_RATE = 24000
+=======
+# Audio sample rates (ARIA configuration) - Optimized for low latency
+SEND_SAMPLE_RATE = 16000   # Send to Gemini at 16kHz
+RECEIVE_SAMPLE_RATE = 24000  # Receive from Gemini at 24kHz
+
+# Latency optimization settings
+AUDIO_CHUNK_DURATION_MS = 20  # Process audio in 20ms chunks for lower latency
+>>>>>>> 29aa116f1c5e0f7d94fdd32d53eb1142da18a761
 
 # Active sessions
 active_sessions: Dict[str, 'VoiceAgentSession'] = {}
@@ -92,12 +110,13 @@ async def schedule_callback_timer(callback_data):
             logger.error("[Scheduler] Twilio client not configured, cannot make call.")
             return
         from urllib.parse import urlencode
-        ngrok_url = os.getenv("NGROK_URL", "").replace("https://", "").replace("http://", "")
+        # Dynamic host not available here, fallback to SERVER_HOST or require passing host
         params = {}
         for key in ["customerName", "tripRoute", "journeyDate", "otaPlatform", "operatorWhatsApp"]:
             if callback_data.get(key):
                 params[key] = callback_data[key]
-        webhook_url = f"https://{ngrok_url}/twilio/voice"
+        # Fallback: use SERVER_HOST for scheduled callbacks
+        webhook_url = f"https://{os.getenv('SERVER_HOST', 'localhost')}/twilio/voice"
         if params:
             webhook_url += "?" + urlencode(params)
         call = twilio_client.calls.create(
@@ -108,15 +127,25 @@ async def schedule_callback_timer(callback_data):
         logger.info(f"[Scheduler] Outbound call triggered for callback {callback_id}: {call.sid}")
         callback_data['status'] = 'calling'
         callback_data['callSid'] = call.sid
+<<<<<<< HEAD
         await asyncio.sleep(120)
         if callback_data['status'] == 'calling':
             callback_data['status'] = 'completed'
             logger.info(f"[Scheduler] Auto-hangup: Marked callback {callback_id} as completed.")
+=======
+        # Auto-hangup logic: End call after 2 minutes if not completed
+        await asyncio.sleep(120)
+        if callback_data['status'] == 'calling':
+            callback_data['status'] = 'completed'
+            logger.info(f"[Scheduler] Auto-hangup: Marked callback {callback_id} as completed after 2 minutes.")
+>>>>>>> 29aa116f1c5e0f7d94fdd32d53eb1142da18a761
     except Exception as e:
         logger.error(f"[Scheduler] Error triggering callback {callback_id}: {e}")
+        traceback.print_exc()
         callback_data['status'] = 'failed'
 
 async def start_pending_schedulers():
+<<<<<<< HEAD
     try:
         logger.info("[Scheduler] Using in-memory storage for scheduled callbacks")
         for callback_id, cb in scheduled_callbacks.items():
@@ -124,6 +153,11 @@ async def start_pending_schedulers():
                 scheduled_callback_tasks[callback_id] = asyncio.create_task(schedule_callback_timer(cb))
     except Exception as e:
         logger.error(f"[Scheduler] Startup error (Non-fatal): {e}")
+=======
+    for callback_id, cb in scheduled_callbacks.items():
+        if cb['status'] == 'pending':
+            scheduled_callback_tasks[callback_id] = asyncio.create_task(schedule_callback_timer(cb))
+>>>>>>> 29aa116f1c5e0f7d94fdd32d53eb1142da18a761
 
 @app.on_event("startup")
 async def on_startup():
@@ -217,6 +251,7 @@ class VoiceAgentSession:
             except asyncio.QueueFull:
                 logger.warning(f"[{self.session_id}] Input queue full")
         except Exception as e:
+<<<<<<< HEAD
             logger.error(f"[{self.session_id}] Error processing audio: {e}")
 
     async def _send_worker(self):
@@ -299,6 +334,11 @@ class VoiceAgentSession:
         except Exception as e:
             logger.error(f"[{self.session_id}] Error ending call: {e}")
 
+=======
+            logger.error(f"[{self.session_id}] Error processing telephony audio: {e}")
+            traceback.print_exc()
+    
+>>>>>>> 29aa116f1c5e0f7d94fdd32d53eb1142da18a761
     async def connect_to_gemini(self) -> bool:
         try:
             system_prompt = get_system_prompt(self.customer_data)
@@ -350,7 +390,13 @@ class VoiceAgentSession:
 
             return True
         except Exception as e:
+<<<<<<< HEAD
             logger.error(f"[{self.session_id}] Connection failed: {e}", exc_info=True)
+=======
+            logger.error(f"[{self.session_id}] Failed to connect to Gemini: {e}", exc_info=True)
+            traceback.print_exc()
+            # Clean up if connection failed
+>>>>>>> 29aa116f1c5e0f7d94fdd32d53eb1142da18a761
             if self._gemini_cm:
                 try:
                     await self._gemini_cm.__aexit__(None, None, None)
@@ -359,7 +405,27 @@ class VoiceAgentSession:
                 self._gemini_cm = None
             self.gemini_session = None
             return False
+<<<<<<< HEAD
 
+=======
+    
+    async def send_audio_to_gemini_from_bytes(self, audio_bytes: bytes):
+        # Send audio bytes to Gemini
+        if not self._is_connected or not self.gemini_session:
+            return
+        
+        try:
+            await self.gemini_session.send_realtime_input(
+                audio=types.Blob(
+                    data=audio_bytes,
+                    mime_type=f"audio/pcm;rate={SEND_SAMPLE_RATE}"
+                )
+            )
+        except Exception as e:
+            logger.error(f"[{self.session_id}] Error sending audio to Gemini: {e}")
+            traceback.print_exc()
+    
+>>>>>>> 29aa116f1c5e0f7d94fdd32d53eb1142da18a761
     async def send_text_to_gemini(self, text: str):
         if not self._is_connected or not self.gemini_session:
             return
@@ -370,6 +436,7 @@ class VoiceAgentSession:
             logger.info(f"[{self.session_id}] Sent text: {text[:50]}...")
         except Exception as e:
             logger.error(f"[{self.session_id}] Error sending text: {e}")
+<<<<<<< HEAD
 
     def _detect_conversation_end(self, text: str) -> bool:
         closing_phrases = [
@@ -385,6 +452,10 @@ class VoiceAgentSession:
                 return True
         return False
 
+=======
+            traceback.print_exc()
+    
+>>>>>>> 29aa116f1c5e0f7d94fdd32d53eb1142da18a761
     async def _receive_from_gemini(self):
         logger.info(f"[{self.session_id}] Receive loop started")
         try:
@@ -417,8 +488,15 @@ class VoiceAgentSession:
                                 logger.warning(f"[{self.session_id}] Output queue full")
 
                         except Exception as audio_error:
+<<<<<<< HEAD
                             logger.error(f"[{self.session_id}] Audio error: {audio_error}")
 
+=======
+                            logger.error(f"[{self.session_id}] Error processing audio for Twilio: {audio_error}")
+                            traceback.print_exc()
+                    
+                    # Handle turn completion
+>>>>>>> 29aa116f1c5e0f7d94fdd32d53eb1142da18a761
                     if hasattr(response, 'server_content') and response.server_content:
                         if response.server_content.turn_complete:
                             logger.info(f"[{self.session_id}] ✓ Turn complete")
@@ -438,7 +516,12 @@ class VoiceAgentSession:
         except asyncio.CancelledError:
             logger.info(f"[{self.session_id}] Receive cancelled")
         except Exception as e:
+<<<<<<< HEAD
             logger.error(f"[{self.session_id}] Receive error: {e}", exc_info=True)
+=======
+            logger.error(f"[{self.session_id}] Error in receive loop: {e}", exc_info=True)
+            traceback.print_exc()
+>>>>>>> 29aa116f1c5e0f7d94fdd32d53eb1142da18a761
         finally:
             self._ai_is_generating = False
             logger.info(f"[{self.session_id}] Receive loop ended")
@@ -459,7 +542,14 @@ class VoiceAgentSession:
             try:
                 await self._gemini_cm.__aexit__(None, None, None)
             except Exception as e:
+<<<<<<< HEAD
                 logger.error(f"[{self.session_id}] Close error: {e}")
+=======
+                logger.error(f"[{self.session_id}] Error closing Gemini: {e}")
+                traceback.print_exc()
+        
+
+>>>>>>> 29aa116f1c5e0f7d94fdd32d53eb1142da18a761
 
         call_data = {
             "callSid": self.call_sid,
@@ -525,6 +615,13 @@ async def schedule_call(request: Request):
         "delayMinutes": delay_minutes,
         "status": "pending"
     }
+<<<<<<< HEAD
+=======
+    
+
+
+
+>>>>>>> 29aa116f1c5e0f7d94fdd32d53eb1142da18a761
     scheduled_callbacks[callback_id] = callback_data
     scheduled_callback_tasks[callback_id] = asyncio.create_task(schedule_callback_timer(callback_data))
     logger.info(f"Scheduled callback for {phone} in {delay_minutes} minutes")
@@ -547,7 +644,11 @@ async def make_outbound_call(request: Request):
         return {"error": "Phone number and Twilio configuration required"}
     try:
         from urllib.parse import urlencode
+<<<<<<< HEAD
         ngrok_url = os.getenv("NGROK_URL", "").replace("https://", "").replace("http://", "")
+=======
+        # Build query parameters (only include non-empty values)
+>>>>>>> 29aa116f1c5e0f7d94fdd32d53eb1142da18a761
         params = {}
         if customer_name:
             params['customerName'] = customer_name
@@ -559,7 +660,14 @@ async def make_outbound_call(request: Request):
             params['otaPlatform'] = ota_platform
         if operator_whatsapp:
             params['operatorWhatsApp'] = operator_whatsapp
+<<<<<<< HEAD
         webhook_url = f"https://{ngrok_url}/twilio/voice"
+=======
+        # Dynamically determine host and scheme
+        host = request.headers.get("host")
+        scheme = "https" if request.url.scheme == "https" else "http"
+        webhook_url = f"{scheme}://{host}/twilio/voice"
+>>>>>>> 29aa116f1c5e0f7d94fdd32d53eb1142da18a761
         if params:
             webhook_url += "?" + urlencode(params)
         logger.info(f"Making call to {phone} with webhook: {webhook_url}")
@@ -576,7 +684,12 @@ async def make_outbound_call(request: Request):
             "status": call.status
         }
     except Exception as e:
+<<<<<<< HEAD
         logger.error(f"Error making call: {e}")
+=======
+        logger.error(f"Error making outbound call: {e}")
+        traceback.print_exc()
+>>>>>>> 29aa116f1c5e0f7d94fdd32d53eb1142da18a761
         return {"error": str(e)}
 
 @app.delete("/scheduled-calls/{callback_id}")
@@ -597,9 +710,19 @@ async def handle_voice(request: Request):
     query_params = dict(request.query_params)
     logger.info(f"📞 Incoming call: {call_sid} from {from_number}")
     if query_params:
+<<<<<<< HEAD
         logger.info(f"📋 Customer data: {query_params}")
     ngrok_url = os.getenv("NGROK_URL", "").replace("https://", "").replace("http://", "")
     ws_url = f"wss://{ngrok_url}/ws"
+=======
+        logger.info(f"📋 Customer data from query: {query_params}")
+    
+    # Build WebSocket URL with customer data as parameters
+    host = request.headers.get("host")
+    ws_url = f"wss://{host}/ws"
+    
+    # Add customer data as stream parameters
+>>>>>>> 29aa116f1c5e0f7d94fdd32d53eb1142da18a761
     params_xml = f'<Parameter name="from" value="{from_number}" />'
     for key, value in query_params.items():
         if value:
@@ -630,6 +753,7 @@ async def twilio_media_stream(websocket: WebSocket):
                 stream_sid = data['start']['streamSid']
                 custom_params = data['start'].get('customParameters', {})
                 customer_phone = custom_params.get('from', '')
+<<<<<<< HEAD
                 logger.info(f"📞 Call started: {call_sid}")
                 customer_data = {
                     'customerName': custom_params.get('customerName', ''),
@@ -638,6 +762,28 @@ async def twilio_media_stream(websocket: WebSocket):
                     'otaPlatform': custom_params.get('otaPlatform', ''),
                     'operatorWhatsApp': custom_params.get('operatorWhatsApp', '')
                 } if custom_params.get('customerName') else {}
+=======
+                
+                logger.info(f"📞 Call started: {call_sid} from {customer_phone}")
+                
+                # Check if this is an outbound call with customer data in parameters
+                customer_data = {}
+                
+                # First, try to get data from custom parameters (outbound calls)
+                if custom_params.get('customerName'):
+                    customer_data = {
+                        'customerName': custom_params.get('customerName', ''),
+                        'tripRoute': custom_params.get('tripRoute', ''),
+                        'journeyDate': custom_params.get('journeyDate', ''),
+                        'otaPlatform': custom_params.get('otaPlatform', ''),
+                        'operatorWhatsApp': custom_params.get('operatorWhatsApp', '')
+                    }
+                    logger.info(f"✓ Using customer data from outbound call parameters")
+                
+                # If no data from parameters, use empty customer_data (inbound calls)
+                
+                # Create session
+>>>>>>> 29aa116f1c5e0f7d94fdd32d53eb1142da18a761
                 session = VoiceAgentSession(call_sid, customer_data)
                 session.set_twilio_websocket(websocket, stream_sid)
                 active_sessions[call_sid] = session
@@ -654,6 +800,7 @@ async def twilio_media_stream(websocket: WebSocket):
         logger.info(f"🔌 WebSocket disconnected: {call_sid}")
     except Exception as e:
         logger.error(f"❌ WebSocket error: {e}", exc_info=True)
+        traceback.print_exc()
     finally:
         if session:
             await session.close()

@@ -1,77 +1,136 @@
+
 # Ram Dalal Holidays Voice Agent - Python Server
 
-## 🎯 Technology Stack
+## 🚀 AWS Lightsail Deployment (Step-by-Step)
 
-**Hybrid Architecture:**
-- **ARIA's Audio Processing**: Python `audioop` library for crystal-clear voice quality
-- **Your Business Logic**: Bus booking feedback, callbacks, MongoDB integration
-- **Framework**: FastAPI + WebSockets for high performance
+### 1. Prepare Your Code
+- Ensure all API URLs in `index.html` use `${window.location.origin}` (already set).
+- `server.py` uses dynamic host/scheme for webhooks (already set).
+- Fill in your Twilio and Gemini credentials in `server-python/.env`.
+- Remove `.venv` if present (do not upload).
 
-## 🚀 Setup Instructions
+### 2. Launch AWS Lightsail Instance
+1. Go to [AWS Lightsail](https://lightsail.aws.amazon.com/).
+2. Create a new **Linux/Ubuntu** instance.
+3. Choose a plan and launch.
+4. Wait for the instance to be ready.
 
-### 1. Install Python Dependencies
-
+### 3. Connect to Your Instance
 ```bash
-cd voice-agent/server-python
-pip install -r requirements.txt
+ssh ubuntu@<your-lightsail-public-ip>
+```
+Or use the Lightsail browser SSH.
+
+### 4. Install Python & Git
+```bash
+sudo apt update
+sudo apt install python3 python3-pip git
 ```
 
-### 2. Configure Environment
+### 5. Clone Your Project
+```bash
+git clone <your-github-repo-url>
+cd <your-project-folder>/server-python
+```
 
-Copy `.env.example` to `.env` and fill in your credentials:
+### 6. Install Python Dependencies
+```bash
+pip3 install -r requirements.txt
+```
 
+### 7. Configure Environment Variables
 ```bash
 cp .env.example .env
+# Edit .env and fill in your Twilio and Gemini credentials
+nano .env
 ```
 
-Required variables:
-- `GEMINI_API_KEY`: Your Google Gemini API key
-- `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`: Twilio credentials
-- `MONGO_USERNAME`, `MONGO_PASSWORD`, `MONGO_CLUSTER`: MongoDB Atlas credentials
+### 8. Open Port 5050 in Lightsail Firewall
+1. Go to Lightsail console → Networking tab.
+2. Add a rule: **TCP** | **Port 5050** | **Any IP**.
 
-### 3. Run the Server
-
+### 9. Run the Server
 ```bash
-python server.py
+uvicorn server:app --host 0.0.0.0 --port 5050
 ```
+For production, use a process manager like `screen`, `tmux`, or `systemd`.
 
-Or with uvicorn for production:
-
-```bash
-uvicorn server:app --host 0.0.0.0 --port 5050 --reload
-```
-
-### 4. Expose with ngrok
-
-```bash
-ngrok http 5050
-```
-
-Update `.env` with your ngrok URL:
-```
-NGROK_URL=https://your-url.ngrok.io
-```
-
-### 5. Configure Twilio Webhook
-
+### 10. Set Twilio Webhook
 In Twilio Console, set your phone number's webhook to:
 ```
-https://your-url.ngrok.io/twilio/voice
+http://<your-lightsail-public-ip>:5050/twilio/voice
 ```
+
+---
+
+## 📝 No Hardcoded Links!
+- All URLs are dynamic. No need to change anything after deployment.
+- If you add a domain, everything works automatically.
+
+---
 
 ## 🎙️ How It Works
 
-### Audio Processing (ARIA Technology)
+**Audio Processing (ARIA Technology):**
+- Incoming: mulaw 8kHz → PCM16 8kHz → PCM16 16kHz → Gemini
+- Outgoing: PCM16 24kHz → PCM16 8kHz → mulaw 8kHz → Twilio
+- Uses Python's `audioop` for pro-grade quality and low latency.
 
-**Incoming Audio (Twilio → Gemini):**
-```
-mulaw 8kHz → PCM16 8kHz → PCM16 16kHz → Gemini
-```
+**Business Logic:**
+- Customer feedback collection (Hindi/English)
+- Automatic greeting, personalized context
+- Conversation flow management
+- Call transcript logging
 
-**Outgoing Audio (Gemini → Twilio):**
+---
+
+## 🐛 Troubleshooting
+
+**No audio output:**
+- Check Gemini API key in `.env`
+- Check Twilio webhook URL
+- Check server logs for errors
+
+**Cannot access server:**
+- Make sure port 5050 is open in Lightsail firewall
+- Make sure server is running: `ps aux | grep uvicorn`
+
+**Twilio webhook errors:**
+- Double-check webhook URL in Twilio console
+- Use your public IP or domain, not localhost
+
+**Import errors:**
+- Run `pip3 install -r requirements.txt`
+- Use Python 3.8+
+
+---
+
+## 🔐 Security Notes
+- Never commit `.env` file
+- Keep API keys secure
+- Use environment variables in production
+- Enable CORS only for trusted origins in production
+
+---
+
+## 🚀 Production Tips
+- Use `screen` or `tmux` to keep server running after SSH disconnect:
+```bash
+sudo apt install screen
+screen
+uvicorn server:app --host 0.0.0.0 --port 5050
+# To detach: Ctrl+A, then D
+# To reattach: screen -r
 ```
-PCM16 24kHz → PCM16 8kHz → mulaw 8kHz → Twilio
-```
+- For HTTPS, use Nginx as a reverse proxy and Let's Encrypt for SSL.
+
+---
+
+## 📞 Support
+For issues or questions, check:
+1. Server logs (look for `[session_id]` messages)
+2. Twilio debugger for webhook errors
+3. Gemini API quota and limits
 
 Uses Python's `audioop` library for:
 - ✅ Professional-grade audio quality

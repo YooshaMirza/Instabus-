@@ -356,7 +356,7 @@
       const journeyDate = document.getElementById('journeyDate').value.trim();
 
       try {
-        const res = await fetch('http://localhost:5050/make-call', {
+        const res = await fetch(`${window.location.origin}/make-call`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ 
@@ -395,7 +395,7 @@
       }
 
       try {
-        const res = await fetch('http://localhost:5050/schedule-call', {
+        const res = await fetch(`${window.location.origin}/schedule-call`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ 
@@ -422,7 +422,7 @@
     // Load scheduled calls
     async function loadScheduled() {
       try {
-        const res = await fetch('http://localhost:5050/scheduled-calls');
+        const res = await fetch(`${window.location.origin}/scheduled-calls`);
         const data = await res.json();
         
         if (!data.success || !data.scheduled || data.scheduled.length === 0) {

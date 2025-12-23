@@ -12,6 +12,11 @@ google-genai==1.16.1
 # Twilio Integration
 twilio==9.4.0
 
+<<<<<<< HEAD
+=======
+
+
+>>>>>>> 29aa116f1c5e0f7d94fdd32d53eb1142da18a761
 # Audio Processing (CRITICAL for quality)
 # audioop is built-in with Python 3.x
 scipy==1.13.1
