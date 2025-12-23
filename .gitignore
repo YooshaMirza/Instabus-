@@ -1,2 +1,18 @@
-# Ignore environment files
+# Ignore environment files and secrets
 server-python/.env
+server-python/server.log
+server-python/__pycache__/
+server-python/*.pyc
+server-python/*.pyo
+server-python/.Python
+server-python/env/
+server-python/venv/
+server-python/.venv/
+.DS_Store
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# Ignore MongoDB credentials if present
+server-python/mongo.key

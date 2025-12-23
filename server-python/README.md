@@ -216,6 +216,85 @@ Or deploy to:
 - Google Cloud Run
 - DigitalOcean
 
+## 🚀 Deploying to AWS Lightsail (Production)
+
+### 1. Create a Lightsail Instance
+- Go to https://lightsail.aws.amazon.com/
+- Click 'Create instance'
+- Choose 'Linux/Unix' platform and 'OS Only' > 'Ubuntu 22.04 LTS'
+- Choose your instance plan (start with the lowest for testing)
+- Name your instance and create it
+
+### 2. Connect to Your Instance
+- In Lightsail dashboard, click your instance, then 'Connect' (browser SSH)
+- Update and install Python 3, pip, and git:
+  ```bash
+  sudo apt update && sudo apt upgrade -y
+  sudo apt install python3 python3-pip python3-venv git -y
+  ```
+
+### 3. Clone Your Project from GitHub
+- On your instance:
+  ```bash
+  git clone https://github.com/your-username/your-repo.git
+  cd your-repo/server-python
+  ```
+
+### 4. Set Up Python Environment
+- (Recommended) Create a virtual environment:
+  ```bash
+  python3 -m venv venv
+  source venv/bin/activate
+  ```
+- Install dependencies:
+  ```bash
+  pip install -r requirements.txt
+  ```
+
+### 5. Configure Environment Variables
+- Copy your .env file (never commit secrets to GitHub):
+  ```bash
+  nano .env
+  # Paste your keys and config, update NGROK_URL to your Lightsail public IP/domain
+  ```
+
+### 6. Open Firewall Ports
+- In Lightsail dashboard, open ports 80 (HTTP), 443 (HTTPS), and 5050 (or your chosen port) under 'Networking'.
+
+### 7. Run the Server (Production)
+- For production, use gunicorn with uvicorn workers:
+  ```bash
+  pip install gunicorn
+  gunicorn server:app -w 4 -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:5050
+  ```
+- Or for quick testing:
+  ```bash
+  python server.py
+  # or
+  uvicorn server:app --host 0.0.0.0 --port 5050
+  ```
+
+### 8. (Optional) Set Up a Reverse Proxy (Nginx)
+- For HTTPS and domain routing, install nginx:
+  ```bash
+  sudo apt install nginx -y
+  sudo nano /etc/nginx/sites-available/voiceagent
+  # Add a server block to proxy_pass to 127.0.0.1:5050
+  sudo ln -s /etc/nginx/sites-available/voiceagent /etc/nginx/sites-enabled/
+  sudo systemctl restart nginx
+  ```
+- Use Let's Encrypt for SSL (see Certbot docs).
+
+### 9. Update Twilio Webhook
+- Set your Twilio webhook to:
+  ```
+  https://<your-lightsail-domain-or-ip>/twilio/voice
+  ```
+
+### 10. Monitor and Maintain
+- Use Lightsail's monitoring tools and server logs for troubleshooting.
+- For persistent background running, use tmux, screen, or a process manager like supervisor or systemd.
+
 ## 📞 Support
 
 For issues or questions, check:
